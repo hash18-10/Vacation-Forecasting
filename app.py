@@ -30,9 +30,7 @@ from vacation_forecasting.normalization import financial_year_end, financial_yea
 from vacation_forecasting.preprocessing import preprocess_timesheets  # noqa: E402
 from vacation_forecasting.vacation_analysis import (
     add_vacation_flag,
-    available_pags,
     employee_leave_lookup,
-    select_pag,
 )  # noqa: E402
 
 FORECAST_HORIZON = 12
@@ -56,24 +54,26 @@ def _load_timesheets(raw_dir: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
     return clean, validation.reset_index()
 
 
-def _current_members(all_rows: pd.DataFrame, pag: str, manager: str | None, director: str | None) -> pd.Series:
-    """Members whose latest timesheet row sits in the selected PAG, manager and director."""
-    latest = all_rows.sort_values("transaction_date").groupby("member_id", as_index=False).tail(1)
-    mask = latest["pag"].eq(pag)
-    if manager is not None:
-        mask &= latest["manager"].astype(str).str.strip().eq(manager)
-    if director is not None:
-        mask &= latest["director"].astype(str).str.strip().eq(director)
-    return latest.loc[mask, "member_id"]
+def _latest_rows(all_rows: pd.DataFrame) -> pd.DataFrame:
+    """Each member's latest timesheet row, which holds the member's current PAG, manager and director."""
+    return all_rows.sort_values("transaction_date").groupby("member_id", as_index=False).tail(1)
+
+
+def _current_mfg_rows(all_rows: pd.DataFrame) -> pd.DataFrame:
+    """Latest rows of members whose current department is MFG LA."""
+    latest = _latest_rows(all_rows)
+    return latest.loc[latest["department_description"].astype(str).str.contains("MFG LA", case=False, na=False)]
+
+
+def _options(values: pd.Series) -> list[str]:
+    return sorted(values.dropna().astype(str).str.strip().loc[lambda s: s.ne("")].unique().tolist())
 
 
 @st.cache_data(show_spinner="Running the employee-level forecast...")
-def _demo(pag: str, manager: str | None, director: str | None, horizon: int, raw_dir: Path) -> DemoResult:
-    settings = replace(get_settings(), pag=pag, forecast_horizon=horizon, raw_dir=raw_dir)
+def _demo(member_ids: tuple[str, ...], scope_label: str, horizon: int, raw_dir: Path) -> DemoResult:
+    settings = replace(get_settings(), pag=scope_label, forecast_horizon=horizon, raw_dir=raw_dir)
     all_rows, _ = _load_timesheets(raw_dir)
-    select_pag(all_rows, pag)
-    members = _current_members(all_rows, pag, manager, director)
-    member_rows = all_rows.loc[all_rows["member_id"].isin(members)].assign(pag=pag)
+    member_rows = all_rows.loc[all_rows["member_id"].isin(member_ids)].assign(pag=scope_label)
     holidays = load_holidays(settings.holidays_csv)
     return build_demo(member_rows, holidays, settings)
 
@@ -160,7 +160,8 @@ with st.status("Validating timesheet files...", expanded=False) as validation_st
     st.dataframe(validation, hide_index=True)
 
 st.subheader("Employee Leave Lookup")
-employee_directory = all_rows[["member_id", "member_name"]].dropna(subset=["member_id"]).copy()
+current_mfg = _current_mfg_rows(all_rows)
+employee_directory = current_mfg[["member_id", "member_name"]].dropna(subset=["member_id"]).copy()
 employee_directory["member_name"] = employee_directory["member_name"].fillna("").astype(str).str.strip()
 employee_directory = employee_directory.drop_duplicates("member_id")
 employee_directory["display_name"] = employee_directory["member_name"].where(
@@ -280,21 +281,39 @@ else:
 
 st.caption(f"Vacation type: {VACATION_TYPE}. Working days are Monday to Friday.")
 
-pags = available_pags(all_rows)
-largest_pag = all_rows.groupby("pag")["member_id"].nunique().idxmax()
-filter_pag, filter_manager, filter_director = st.columns(3)
-selected_pag = filter_pag.selectbox("PAG", pags, index=pags.index(largest_pag))
-pag_people = select_pag(all_rows, selected_pag)
-managers = sorted(pag_people["manager"].dropna().astype(str).str.strip().loc[lambda s: s.ne("")].unique())
-directors = sorted(pag_people["director"].dropna().astype(str).str.strip().loc[lambda s: s.ne("")].unique())
-selected_manager = filter_manager.selectbox("Manager", ["All managers", *managers])
-selected_director = filter_director.selectbox("Director", ["All directors", *directors])
-manager_filter = None if selected_manager == "All managers" else selected_manager
-director_filter = None if selected_director == "All directors" else selected_director
-scope = " / ".join([selected_pag, selected_manager, selected_director])
+latest = current_mfg
+filter_pag, filter_manager, filter_director, filter_employee = st.columns(4)
+selected_pags = filter_pag.multiselect("PAG", _options(latest["pag"]), placeholder="All PAGs")
+pool = latest.loc[latest["pag"].isin(selected_pags)] if selected_pags else latest
+selected_managers = filter_manager.multiselect("Manager", _options(pool["manager"]), placeholder="All managers")
+if selected_managers:
+    pool = pool.loc[pool["manager"].astype(str).str.strip().isin(selected_managers)]
+selected_directors = filter_director.multiselect("Director", _options(pool["director"]), placeholder="All directors")
+if selected_directors:
+    pool = pool.loc[pool["director"].astype(str).str.strip().isin(selected_directors)]
+employee_labels = {
+    f"{(name or 'Employee').strip()} ({member})": str(member)
+    for member, name in zip(pool["member_id"], pool["member_name"].fillna(""))
+}
+selected_employees = filter_employee.multiselect("Employee", sorted(employee_labels), placeholder="All employees")
+if selected_employees:
+    pool = pool.loc[pool["member_id"].astype(str).isin([employee_labels[name] for name in selected_employees])]
+
+if pool.empty:
+    st.warning("No employees match the selected filters.")
+    st.stop()
+
+member_ids = tuple(sorted(pool["member_id"].astype(str).unique()))
+pag_label = selected_pags[0] if len(selected_pags) == 1 else ("Selected PAGs" if selected_pags else "All PAGs")
+scope = " / ".join([
+    ", ".join(selected_pags) or "All PAGs",
+    ", ".join(selected_managers) or "All managers",
+    ", ".join(selected_directors) or "All directors",
+    ", ".join(selected_employees) or "All employees",
+])
 
 try:
-    demo = _demo(selected_pag, manager_filter, director_filter, FORECAST_HORIZON, raw_dir)
+    demo = _demo(member_ids, pag_label, FORECAST_HORIZON, raw_dir)
 except (FileNotFoundError, ValueError, ImportError) as exc:
     st.error(str(exc))
     st.stop()

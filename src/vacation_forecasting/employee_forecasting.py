@@ -30,19 +30,25 @@ from vacation_forecasting.evaluation import best_model, compute_metrics
 from vacation_forecasting.forecasting import baseline_one_step_backtest, xgboost_one_step_backtest
 from vacation_forecasting.features import build_member_month_panel
 from vacation_forecasting.holiday_analysis import holiday_counts_by_month
+from vacation_forecasting.other_leave_buffer import other_leave_buffer
+from vacation_forecasting.sarima import sarima_future, sarima_pag_forecast
 
 logger = logging.getLogger(__name__)
 
 SEASONAL_NAIVE = "seasonal_naive"
 EXISTING_XGBOOST = "existing_aggregate_xgboost"
 EMPLOYEE_XGBOOST = "employee_month_xgboost"
+SARIMA = "sarima"
 MODEL_ORDER = (SEASONAL_NAIVE, EXISTING_XGBOOST, EMPLOYEE_XGBOOST)
+# PAG-level holdout only: SARIMA has no employee-level backtest.
+PAG_MODEL_ORDER = (*MODEL_ORDER, SARIMA)
 # Recursive forecast on the holdout, after the feedback fix. Reported next to the one-step models.
 RECURSIVE = "recursive_forecast"
 MODEL_LABELS: dict[str, str] = {
     SEASONAL_NAIVE: "Seasonal naive (same month last year)",
     EXISTING_XGBOOST: "Existing aggregate XGBoost (one-step)",
     EMPLOYEE_XGBOOST: "Employee-month XGBoost (one-step)",
+    SARIMA: "SARIMA (PAG monthly, allocated to employees)",
     RECURSIVE: "Employee-month XGBoost (recursive, post-fix)",
 }
 
@@ -71,6 +77,7 @@ class EmployeeForecastRun:
     recursive_pag_comparison: pd.DataFrame = field(default_factory=pd.DataFrame)
     recursive_employee_comparison: pd.DataFrame = field(default_factory=pd.DataFrame)
     recursive_monthly: pd.DataFrame = field(default_factory=pd.DataFrame)
+    other_leave_buffer: pd.DataFrame = field(default_factory=pd.DataFrame)
 
     def pag_table(self) -> pd.DataFrame:
         """PAG-level holdout metrics for every model, including the recursive forecast."""
@@ -325,8 +332,11 @@ def run_employee_level_forecast(rows: pd.DataFrame, holidays: pd.DataFrame, sett
         }
     )
     monthly_test.index.name = "month"
+    monthly_test[SARIMA] = pd.Series(
+        sarima_pag_forecast(series.reindex(train_months), len(test_months)), index=test_months
+    )
 
-    pag_rows = [_metric_row(model, monthly_test["actual"], monthly_test[model]) for model in MODEL_ORDER]
+    pag_rows = [_metric_row(model, monthly_test["actual"], monthly_test[model]) for model in PAG_MODEL_ORDER]
     pag_comparison = pd.DataFrame(pag_rows)
     employee_rows = [
         _metric_row(model, predictions["actual"], predictions[model]) for model in MODEL_ORDER
@@ -346,6 +356,10 @@ def run_employee_level_forecast(rows: pd.DataFrame, holidays: pd.DataFrame, sett
         future_employees = seasonal_naive_future(future_frame)
     elif settings.production_model == EMPLOYEE_XGBOOST:
         future_employees = xgboost_future
+    elif settings.production_model == SARIMA:
+        future_months_all = pd.DatetimeIndex(sorted(future_frame.loc[future_frame["is_future"], "month"].unique()))
+        pag_future = pd.Series(sarima_pag_forecast(series, len(future_months_all)), index=future_months_all)
+        future_employees = sarima_future(future_frame, pag_future)
     else:
         raise ValueError(f"Unknown production model: {settings.production_model}")
     future_months = pd.DatetimeIndex(sorted(future_employees["month"].unique()))
@@ -358,6 +372,8 @@ def run_employee_level_forecast(rows: pd.DataFrame, holidays: pd.DataFrame, sett
             "same_month_last_year_actual": same_month_last_year,
         }
     )
+
+    buffer = other_leave_buffer(window_rows, months_all, future_months)
 
     train_rows = int((features["month"].isin(train_months) & ~features["is_future"]).sum())
     logger.info(
@@ -385,4 +401,5 @@ def run_employee_level_forecast(rows: pd.DataFrame, holidays: pd.DataFrame, sett
         recursive_pag_comparison=recursive_pag_comparison,
         recursive_employee_comparison=recursive_employee_comparison,
         recursive_monthly=recursive_monthly.reset_index(),
+        other_leave_buffer=buffer,
     )

@@ -25,7 +25,7 @@ from vacation_forecasting.employee_leave_forecast import (  # noqa: E402
     build_leave_forecast,
     ranked_months,
 )
-from vacation_forecasting.employee_forecasting import with_model_labels  # noqa: E402
+from vacation_forecasting.employee_forecasting import MODEL_LABELS, with_model_labels  # noqa: E402
 from vacation_forecasting.holiday_analysis import load_holidays  # noqa: E402
 from vacation_forecasting.normalization import financial_year_end, financial_year_label  # noqa: E402
 from vacation_forecasting.preprocessing import preprocess_timesheets  # noqa: E402
@@ -242,11 +242,8 @@ else:
             if detail_view.empty:
                 st.info("No leave entries match the selected year and month.")
             st.dataframe(
-                detail_view[["Date", "trc_description", "Days", SOURCE_FILE_COLUMN]].rename(
-                    columns={
-                        "trc_description": "Description",
-                        SOURCE_FILE_COLUMN: "Source file",
-                    }
+                detail_view[["Date", "trc_description", "Days"]].rename(
+                    columns={"trc_description": "Description"}
                 ),
                 hide_index=True,
             )
@@ -442,7 +439,7 @@ st.header("Technical Details")
 with st.expander("Settings and data checks"):
     holiday_text = "yes" if bv.exclude_public_holidays else "no (every Monday to Friday is a working day)"
     partial = ", ".join(f"{m:%b %Y}" for m in bv.excluded_partial_months) or "none"
-    st.markdown(f"- Production model: {run.production_model} (same month last year), chosen in reports/model_validation.md")
+    st.markdown(f"- Production model: {MODEL_LABELS.get(run.production_model, run.production_model)}")
     st.markdown(f"- Hours per vacation day: {bv.hours_per_vacation_day:g} h (full day; half days are 4.5 h)")
     st.markdown(f"- Public holidays excluded: {holiday_text}")
     st.markdown(f"- Partial months excluded from history: {partial}")
@@ -470,6 +467,25 @@ with st.expander("Forecast hours and model inputs"):
         run.future_monthly.assign(month=run.future_monthly["month"].dt.strftime("%b %Y")).rename(
             columns={"month": "Month", "forecast": "Forecast (h)", "employees": "Employees"}
         ).round(1),
+        hide_index=True,
+    )
+    st.subheader("Other-leave buffer (hours)")
+    st.caption(
+        "Buffer = forecast total logged hours x forecast other-leave %. Other leave excludes sick, contingency, "
+        "vacation, restricted and statutory holiday. Shown separately from the vacation forecast."
+    )
+    buffer_view = run.future_monthly[["month", "forecast"]].merge(run.other_leave_buffer, on="month", how="inner")
+    st.dataframe(
+        pd.DataFrame(
+            {
+                "Month": buffer_view["month"].dt.strftime("%b %Y"),
+                "Vacation forecast (h)": buffer_view["forecast"].round(1),
+                "Total hours forecast (h)": buffer_view["total_hours_forecast"].round(1),
+                "Other-leave % forecast": buffer_view["other_leave_pct_forecast"].round(2),
+                "Buffer (h)": buffer_view["buffer_hours"].round(1),
+                "Vacation + buffer (h)": (buffer_view["forecast"] + buffer_view["buffer_hours"]).round(1),
+            }
+        ),
         hide_index=True,
     )
     st.subheader("Recursive XGBoost forecast (comparison only, not used for the application forecast)")

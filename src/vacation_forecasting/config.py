@@ -112,9 +112,9 @@ class Settings:
     hours_per_vacation_day: float = FULL_DAY_HOURS
     exclude_public_holidays: bool = EXCLUDE_PUBLIC_HOLIDAYS
     forecast_horizon: int = 6
-    # Model behind the application forecast. "seasonal_naive" was selected by reports/model_validation.md:
-    # no recursive XGBoost model beat it on both MAE and WAPE in the pooled holdout and in every origin.
-    production_model: str = "seasonal_naive"
+    # Model behind the application forecast: "seasonal_naive", "employee_month_xgboost" or "sarima".
+    # "seasonal_naive" was selected by reports/model_validation.md; "sarima" is the current choice.
+    production_model: str = "sarima"
     test_months: int = 6
     holiday_window_days: int = 5
     # Forecast headcount = members with a timesheet row in the last `active_lookback_months` complete months.

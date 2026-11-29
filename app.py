@@ -358,7 +358,7 @@ if selected_fc_month != "All months":
     view = view.loc[view["month"].dt.month.eq(pd.to_datetime(selected_fc_month, format="%B").month)]
 view_hist = view.loc[view["Type"].eq("Actual")]
 view_fc = view.loc[view["Type"].eq("Forecast")]
-period_employees = fs["employees"] if not view_fc.empty else bv.history_summary["employees"]
+period_employees = fs["employees"] if not view_fc.empty else int(view_hist["employees"].max())
 fs_view = summarise_period(view, period_employees)
 shown = " ".join(
     part
@@ -378,7 +378,7 @@ st.caption(
 c1, c2, c3 = st.columns(3)
 c1.metric("Vacation %", _fmt(fs_view["vacation_pct"], "%"))
 c2.metric("Availability %", _fmt(fs_view["availability_pct"], "%"))
-c3.metric("Number of Employees", f"{fs['employees']:,}")
+c3.metric("Number of Employees", f"{period_employees:,}")
 c4, c5, c6 = st.columns(3)
 c4.metric("Working Days", f"{fs_view['weekdays']:,}")
 c5.metric("Vacation Days", f"{fs_view['vacation_days']:,.1f}")

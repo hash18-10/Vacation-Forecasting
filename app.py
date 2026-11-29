@@ -183,12 +183,12 @@ else:
 
     view = st.radio(
         "View",
-        ["Leave details", "Check forecast"],
+        ["Leave History", "Forecast next 1 year"],
         index=None,
         horizontal=True,
         label_visibility="collapsed",
     )
-    if view == "Leave details":
+    if view == "Leave History":
         st.caption(
             f"Checking {last_year_date:%d %b %Y}. Four-year history window: "
             f"{(pd.Timestamp(check_date) - pd.DateOffset(years=4)):%d %b %Y} to {pd.Timestamp(check_date):%d %b %Y}."
@@ -271,7 +271,7 @@ else:
                 ).round(1),
                 hide_index=True,
             )
-    elif view == "Check forecast":
+    elif view == "Forecast next 1 year":
         leave_forecast = build_leave_forecast(
             all_rows, selected_member_id, all_rows["month"].max(), pd.Timestamp.today().date()
         )
@@ -282,7 +282,6 @@ else:
                 all_rows,
                 selected_member_id,
                 all_rows["month"].max(),
-                pd.Timestamp.today().date(),
                 load_holidays(settings_default.holidays_csv),
             )
             st.markdown(f"#### Monthly forecast: {selected_employee}")
@@ -398,7 +397,8 @@ st.caption(
     "Working days are Monday to Friday, summed over the forecast months."
 )
 
-st.subheader(f"PAG Monthly Vacation: {scope}")
+st.subheader("Vacation Forecast by level")
+st.caption(f"Scope: {scope}")
 monthly_table = _monthly_view(view)
 monthly_table.insert(1, "Type", view["Type"].to_numpy())
 st.dataframe(monthly_table, hide_index=True)

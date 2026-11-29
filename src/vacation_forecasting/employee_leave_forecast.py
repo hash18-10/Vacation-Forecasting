@@ -110,7 +110,6 @@ def build_employee_monthly_forecast(
     rows: pd.DataFrame,
     member_id: str,
     latest_data_month: pd.Timestamp,
-    today: date,
     holidays: pd.DataFrame,
     horizon: int = FORECAST_MONTHS,
 ) -> pd.DataFrame:
@@ -122,10 +121,7 @@ def build_employee_monthly_forecast(
     days = days.loc[days.index < latest_data_month]
     profile = days.groupby(days.index.month).mean().reindex(range(1, 13), fill_value=0.0)
 
-    first_forecast = max(
-        pd.Timestamp(today).to_period("M").to_timestamp(),
-        latest_data_month + pd.DateOffset(months=1),
-    )
+    first_forecast = latest_data_month + pd.DateOffset(months=1)
     months = pd.date_range(first_forecast, periods=horizon, freq="MS")
     weekdays = np.full(len(months), STANDARD_WORKING_DAYS)
     occasion_days = (

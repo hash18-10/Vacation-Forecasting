@@ -56,17 +56,26 @@ def _load_timesheets(raw_dir: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
     return clean, validation.reset_index()
 
 
+def _current_members(all_rows: pd.DataFrame, pag: str, manager: str | None, director: str | None) -> pd.Series:
+    """Members whose latest timesheet row sits in the selected PAG, manager and director."""
+    latest = all_rows.sort_values("transaction_date").groupby("member_id", as_index=False).tail(1)
+    mask = latest["pag"].eq(pag)
+    if manager is not None:
+        mask &= latest["manager"].astype(str).str.strip().eq(manager)
+    if director is not None:
+        mask &= latest["director"].astype(str).str.strip().eq(director)
+    return latest.loc[mask, "member_id"]
+
+
 @st.cache_data(show_spinner="Running the employee-level forecast...")
 def _demo(pag: str, manager: str | None, director: str | None, horizon: int, raw_dir: Path) -> DemoResult:
     settings = replace(get_settings(), pag=pag, forecast_horizon=horizon, raw_dir=raw_dir)
     all_rows, _ = _load_timesheets(raw_dir)
-    pag_df = select_pag(all_rows, pag)
-    if manager is not None:
-        pag_df = pag_df.loc[pag_df["manager"].astype(str).str.strip().eq(manager)]
-    if director is not None:
-        pag_df = pag_df.loc[pag_df["director"].astype(str).str.strip().eq(director)]
+    select_pag(all_rows, pag)
+    members = _current_members(all_rows, pag, manager, director)
+    member_rows = all_rows.loc[all_rows["member_id"].isin(members)].assign(pag=pag)
     holidays = load_holidays(settings.holidays_csv)
-    return build_demo(pag_df, holidays, settings)
+    return build_demo(member_rows, holidays, settings)
 
 
 def _vacation_chart(history: pd.DataFrame, forecast: pd.DataFrame) -> alt.Chart:
@@ -199,11 +208,12 @@ else:
         history_view = leave_history.assign(
             Year=fy_end.map(lambda y: f"{financial_year_label(y)} (Oct {int(y) - 1} - Sep {int(y)})"),
             Date=leave_history["transaction_date"].dt.strftime("%d %b %Y"),
+            Days=leave_history["hours"] / settings_default.hours_per_vacation_day,
         )
         yearly_by_type = history_view.pivot_table(
-            index="Year", columns="trc_description", values="hours", aggfunc="sum", fill_value=0.0
+            index="Year", columns="trc_description", values="Days", aggfunc="sum", fill_value=0.0
         )
-        yearly_by_type["Total leave hours"] = yearly_by_type.sum(axis=1)
+        yearly_by_type["Total leave days"] = yearly_by_type.sum(axis=1)
         yearly_by_type["Leave entries"] = history_view.groupby("Year").size()
         st.dataframe(yearly_by_type.sort_index(ascending=False).reset_index(), hide_index=True)
         year_labels = sorted(history_view["Year"].unique(), reverse=True)
@@ -222,10 +232,9 @@ else:
         if detail_view.empty:
             st.info("No leave entries match the selected year and month.")
         st.dataframe(
-            detail_view[["Date", "trc_description", "hours", SOURCE_FILE_COLUMN]].rename(
+            detail_view[["Date", "trc_description", "Days", SOURCE_FILE_COLUMN]].rename(
                 columns={
                     "trc_description": "Description",
-                    "hours": "Hours",
                     SOURCE_FILE_COLUMN: "Source file",
                 }
             ),

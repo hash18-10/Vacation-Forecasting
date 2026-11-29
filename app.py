@@ -16,6 +16,7 @@ import streamlit as st
 PROJECT_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
+from vacation_forecasting.business_metrics import summarise_period  # noqa: E402
 from vacation_forecasting.config import LEAVE_TRC_CODES, get_settings  # noqa: E402
 from vacation_forecasting.data_loader import SOURCE_FILE_COLUMN, discover_timesheet_files, load_raw_timesheets  # noqa: E402
 from vacation_forecasting.demo import DemoResult, build_demo  # noqa: E402
@@ -180,109 +181,124 @@ else:
     day_rows, leave_history = employee_leave_lookup(all_rows, selected_member_id, check_date)
     leave_on_day = day_rows.loc[day_rows["trc_code"].isin(LEAVE_TRC_CODES)]
 
-    st.caption(
-        f"Checking {last_year_date:%d %b %Y}. Four-year history window: "
-        f"{(pd.Timestamp(check_date) - pd.DateOffset(years=4)):%d %b %Y} to {pd.Timestamp(check_date):%d %b %Y}."
+    view = st.radio(
+        "View",
+        ["Leave details", "Check forecast"],
+        index=None,
+        horizontal=True,
+        label_visibility="collapsed",
     )
-    if not leave_on_day.empty:
-        st.success(f"Leave was recorded on {last_year_date:%d %b %Y}: {leave_on_day['hours'].sum():g} hours.")
-        st.dataframe(
-            leave_on_day[["transaction_date", "trc_code", "trc_description", "hours"]].rename(
-                columns={
-                    "transaction_date": "Date",
-                    "trc_code": "TRC",
-                    "trc_description": "Description",
-                    "hours": "Hours",
-                }
-            ),
-            hide_index=True,
-        )
-    elif day_rows.empty:
-        st.warning(f"No timesheet entry was found for {last_year_date:%d %b %Y}; leave cannot be confirmed.")
-    else:
-        st.info(f"Timesheet entries exist on {last_year_date:%d %b %Y}, but no leave was recorded.")
-
-    if leave_history.empty:
-        st.info("No leave records were found in this four-year window.")
-    else:
-        fy_end = financial_year_end(leave_history["transaction_date"])
-        history_view = leave_history.assign(
-            Year=fy_end.map(lambda y: f"{financial_year_label(y)} (Oct {int(y) - 1} - Sep {int(y)})"),
-            Date=leave_history["transaction_date"].dt.strftime("%d %b %Y"),
-            Days=leave_history["hours"] / settings_default.hours_per_vacation_day,
-        )
-        yearly_by_type = history_view.pivot_table(
-            index="Year", columns="trc_description", values="Days", aggfunc="sum", fill_value=0.0
-        )
-        yearly_by_type["Total leave days"] = yearly_by_type.sum(axis=1)
-        yearly_by_type["Leave entries"] = history_view.groupby("Year").size()
-        st.dataframe(yearly_by_type.sort_index(ascending=False).reset_index(), hide_index=True)
-        year_labels = sorted(history_view["Year"].unique(), reverse=True)
-        month_numbers = {
-            pd.Timestamp(2000, m, 1).strftime("%B"): m
-            for m in sorted(history_view["transaction_date"].dt.month.unique())
-        }
-        filter_year, filter_month = st.columns(2)
-        selected_year = filter_year.selectbox("Leave year", ["All years", *year_labels])
-        selected_month = filter_month.selectbox("Leave month", ["All months", *month_numbers])
-        detail_view = history_view
-        if selected_year != "All years":
-            detail_view = detail_view.loc[detail_view["Year"].eq(selected_year)]
-        if selected_month != "All months":
-            detail_view = detail_view.loc[detail_view["transaction_date"].dt.month.eq(month_numbers[selected_month])]
-        if detail_view.empty:
-            st.info("No leave entries match the selected year and month.")
-        st.dataframe(
-            detail_view[["Date", "trc_description", "Days", SOURCE_FILE_COLUMN]].rename(
-                columns={
-                    "trc_description": "Description",
-                    SOURCE_FILE_COLUMN: "Source file",
-                }
-            ),
-            hide_index=True,
-        )
-
-    st.markdown(f"#### Leave forecast: {selected_employee}")
-    leave_forecast = build_leave_forecast(
-        all_rows, selected_member_id, all_rows["month"].max(), pd.Timestamp.today().date()
-    )
-    ranked = ranked_months(leave_forecast.profile)
-    if ranked.empty:
-        st.info("No leave history for this employee, so no forecast can be made.")
-    else:
-        top = ranked.iloc[0]
-        st.success(
-            f"{top['Month']} usually has the most leave: {top['avg_leave_days']:.1f} days on average over "
-            f"{int(top['years_observed'])} year(s). Expect similar leave in {top['Month']}."
-        )
-        st.dataframe(
-            ranked.rename(
-                columns={
-                    "Month": "Calendar month",
-                    "avg_leave_days": "Average leave days",
-                    "years_observed": "Years of history",
-                }
-            ).round(1),
-            hide_index=True,
-        )
-        employee_monthly = build_employee_monthly_forecast(
-            all_rows,
-            selected_member_id,
-            all_rows["month"].max(),
-            pd.Timestamp.today().date(),
-            load_holidays(settings_default.holidays_csv),
-        )
-        st.markdown("##### Monthly Forecast")
-        st.dataframe(_monthly_view(employee_monthly, days_label="Forecast Vacation Days"), hide_index=True)
+    if view == "Leave details":
         st.caption(
-            "Forecast = average vacation days for the same calendar month over this employee's complete months "
-            "in the data (1 day = 9 h). Vacation % = vacation days / working days (Monday to Friday)."
+            f"Checking {last_year_date:%d %b %Y}. Four-year history window: "
+            f"{(pd.Timestamp(check_date) - pd.DateOffset(years=4)):%d %b %Y} to {pd.Timestamp(check_date):%d %b %Y}."
         )
+        if not leave_on_day.empty:
+            st.success(f"Leave was recorded on {last_year_date:%d %b %Y}: {leave_on_day['hours'].sum():g} hours.")
+            st.dataframe(
+                leave_on_day[["transaction_date", "trc_code", "trc_description", "hours"]].rename(
+                    columns={
+                        "transaction_date": "Date",
+                        "trc_code": "TRC",
+                        "trc_description": "Description",
+                        "hours": "Hours",
+                    }
+                ),
+                hide_index=True,
+            )
+        elif day_rows.empty:
+            st.warning(f"No timesheet entry was found for {last_year_date:%d %b %Y}; leave cannot be confirmed.")
+        else:
+            st.info(f"Timesheet entries exist on {last_year_date:%d %b %Y}, but no leave was recorded.")
+
+        if leave_history.empty:
+            st.info("No leave records were found in this four-year window.")
+        else:
+            fy_end = financial_year_end(leave_history["transaction_date"])
+            history_view = leave_history.assign(
+                Year=fy_end.map(lambda y: f"{financial_year_label(y)} (Oct {int(y) - 1} - Sep {int(y)})"),
+                Date=leave_history["transaction_date"].dt.strftime("%d %b %Y"),
+                Days=leave_history["hours"] / settings_default.hours_per_vacation_day,
+            )
+            yearly_by_type = history_view.pivot_table(
+                index="Year", columns="trc_description", values="Days", aggfunc="sum", fill_value=0.0
+            )
+            yearly_by_type["Total leave days"] = yearly_by_type.sum(axis=1)
+            yearly_by_type["Leave entries"] = history_view.groupby("Year").size()
+            st.dataframe(yearly_by_type.sort_index(ascending=False).reset_index(), hide_index=True)
+            year_labels = sorted(history_view["Year"].unique(), reverse=True)
+            month_numbers = {
+                pd.Timestamp(2000, m, 1).strftime("%B"): m
+                for m in sorted(history_view["transaction_date"].dt.month.unique())
+            }
+            filter_year, filter_month = st.columns(2)
+            selected_year = filter_year.selectbox("Leave year", ["All years", *year_labels])
+            selected_month = filter_month.selectbox("Leave month", ["All months", *month_numbers])
+            detail_view = history_view
+            if selected_year != "All years":
+                detail_view = detail_view.loc[detail_view["Year"].eq(selected_year)]
+            if selected_month != "All months":
+                detail_view = detail_view.loc[detail_view["transaction_date"].dt.month.eq(month_numbers[selected_month])]
+            if detail_view.empty:
+                st.info("No leave entries match the selected year and month.")
+            st.dataframe(
+                detail_view[["Date", "trc_description", "Days", SOURCE_FILE_COLUMN]].rename(
+                    columns={
+                        "trc_description": "Description",
+                        SOURCE_FILE_COLUMN: "Source file",
+                    }
+                ),
+                hide_index=True,
+            )
+
+        leave_forecast = build_leave_forecast(
+            all_rows, selected_member_id, all_rows["month"].max(), pd.Timestamp.today().date()
+        )
+        ranked = ranked_months(leave_forecast.profile)
+        st.markdown("#### Leave prediction")
+        if ranked.empty:
+            st.info("No leave history for this employee, so no prediction can be made.")
+        else:
+            top = ranked.iloc[0]
+            st.success(
+                f"{top['Month']} usually has the most leave: {top['avg_leave_days']:.1f} days on average over "
+                f"{int(top['years_observed'])} year(s). Expect similar leave in {top['Month']}."
+            )
+            st.dataframe(
+                ranked.rename(
+                    columns={
+                        "Month": "Calendar month",
+                        "avg_leave_days": "Average leave days",
+                        "years_observed": "Years of history",
+                    }
+                ).round(1),
+                hide_index=True,
+            )
+    elif view == "Check forecast":
+        leave_forecast = build_leave_forecast(
+            all_rows, selected_member_id, all_rows["month"].max(), pd.Timestamp.today().date()
+        )
+        if ranked_months(leave_forecast.profile).empty:
+            st.info("No leave history for this employee, so no forecast can be made.")
+        else:
+            employee_monthly = build_employee_monthly_forecast(
+                all_rows,
+                selected_member_id,
+                all_rows["month"].max(),
+                pd.Timestamp.today().date(),
+                load_holidays(settings_default.holidays_csv),
+            )
+            st.markdown(f"#### Monthly forecast: {selected_employee}")
+            st.dataframe(_monthly_view(employee_monthly, days_label="Forecast Vacation Days"), hide_index=True)
+            st.caption(
+                "Forecast = average vacation days for the same calendar month over this employee's complete months "
+                "in the data (1 day = 9 h). Vacation % = vacation days / working days (Monday to Friday)."
+            )
 
 st.caption(f"Vacation type: {VACATION_TYPE}. Working days are Monday to Friday.")
 
 latest = current_mfg
-filter_pag, filter_manager, filter_director, filter_employee = st.columns(4)
+filter_pag, filter_manager, filter_director, filter_employee, filter_fc_year, filter_fc_month = st.columns(6)
 selected_pags = filter_pag.multiselect("PAG", _options(latest["pag"]), placeholder="All PAGs")
 pool = latest.loc[latest["pag"].isin(selected_pags)] if selected_pags else latest
 selected_managers = filter_manager.multiselect("Manager", _options(pool["manager"]), placeholder="All managers")
@@ -325,19 +341,48 @@ if fs["months"] == 0:
     st.warning("No forecast is available for this PAG. It needs enough recent activity in the data.")
     st.stop()
 
+all_monthly = pd.concat([bv.history_monthly.assign(Type="Actual"), fm.assign(Type="Forecast")], ignore_index=True)
+year_types = all_monthly.groupby(all_monthly["month"].dt.year)["Type"].agg(lambda s: " + ".join(sorted(s.unique())))
+year_options = {"All years": None, **{f"{year} ({types.lower()})": int(year) for year, types in year_types.items()}}
+with filter_fc_year:
+    selected_year_label = st.selectbox("Year", list(year_options))
+year_value = year_options[selected_year_label]
+year_mask = (
+    all_monthly["month"].dt.year.eq(year_value) if year_value is not None else pd.Series(True, index=all_monthly.index)
+)
+with filter_fc_month:
+    month_names = [pd.Timestamp(2000, m, 1).strftime("%B") for m in sorted(all_monthly.loc[year_mask, "month"].dt.month.unique())]
+    selected_fc_month = st.selectbox("Month", ["All months", *month_names])
+view = all_monthly.loc[year_mask]
+if selected_fc_month != "All months":
+    view = view.loc[view["month"].dt.month.eq(pd.to_datetime(selected_fc_month, format="%B").month)]
+view_hist = view.loc[view["Type"].eq("Actual")]
+view_fc = view.loc[view["Type"].eq("Forecast")]
+period_employees = fs["employees"] if not view_fc.empty else bv.history_summary["employees"]
+fs_view = summarise_period(view, period_employees)
+shown = " ".join(
+    part
+    for part in [
+        selected_fc_month if selected_fc_month != "All months" else "",
+        "" if year_value is None else str(year_value),
+    ]
+    if part
+) or "all months"
+
 st.caption(
-    f"Forecast period: {fm['month'].min():%b %Y} to {fm['month'].max():%b %Y} ({fs['months']} months). "
+    f"Data: {bv.history_monthly['month'].min():%b %Y} to {fm['month'].max():%b %Y}. "
+    f"Showing: {shown} ({fs_view['months']} months: {len(view_hist)} actual, {len(view_fc)} forecast). "
     f"Last complete month in the data: {demo.run.window[1]:%b %Y}."
 )
 
 c1, c2, c3 = st.columns(3)
-c1.metric("Forecast Vacation %", _fmt(fs["vacation_pct"], "%"))
-c2.metric("Forecast Availability %", _fmt(fs["availability_pct"], "%"))
+c1.metric("Vacation %", _fmt(fs_view["vacation_pct"], "%"))
+c2.metric("Availability %", _fmt(fs_view["availability_pct"], "%"))
 c3.metric("Number of Employees", f"{fs['employees']:,}")
 c4, c5, c6 = st.columns(3)
-c4.metric("Working Days", f"{fs['weekdays']:,}")
-c5.metric("Forecast Vacation Days", f"{fs['vacation_days']:,.1f}")
-c6.metric("Average Vacation Days / Employee", _fmt(fs["avg_vacation_days_per_employee"]))
+c4.metric("Working Days", f"{fs_view['weekdays']:,}")
+c5.metric("Vacation Days", f"{fs_view['vacation_days']:,.1f}")
+c6.metric("Average Vacation Days / Employee", _fmt(fs_view["avg_vacation_days_per_employee"]))
 
 same_last_year = bv.last_year_summary
 c7, c8, c9 = st.columns(3)
@@ -356,10 +401,12 @@ st.caption(
     "Working days are Monday to Friday, summed over the forecast months."
 )
 
-st.subheader(f"PAG Monthly Forecast: {scope}")
-st.dataframe(_monthly_view(fm, days_label="Forecast Vacation Days"), hide_index=True)
+st.subheader(f"PAG Monthly Vacation: {scope}")
+monthly_table = _monthly_view(view)
+monthly_table.insert(1, "Type", view["Type"].to_numpy())
+st.dataframe(monthly_table, hide_index=True)
 st.caption("Solid line: historical vacation %. Dashed line: forecast vacation %.")
-st.altair_chart(_vacation_chart(bv.history_monthly, fm))
+st.altair_chart(_vacation_chart(view_hist, view_fc))
 
 st.subheader("Historical Trend")
 trend_rows = [

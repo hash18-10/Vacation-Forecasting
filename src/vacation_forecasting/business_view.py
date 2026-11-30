@@ -23,6 +23,15 @@ from vacation_forecasting.employee_forecasting import EmployeeForecastRun
 from vacation_forecasting.insights import forecast_insight_lines, historical_trend_lines
 
 
+def fiscal_forecast_months(last_complete: pd.Timestamp, fiscal_calendar: pd.DataFrame) -> pd.DatetimeIndex:
+    """Calendar months of the fiscal year that follows the one containing the last complete month."""
+    current = fiscal_calendar.loc[fiscal_calendar["month"] == last_complete, "fiscal_year"]
+    if current.empty:
+        raise ValueError(f"{last_complete:%Y-%m} is not in the fiscal calendar")
+    next_year = int(current.iloc[0]) + 1
+    return pd.DatetimeIndex(fiscal_calendar.loc[fiscal_calendar["fiscal_year"] == next_year, "month"])
+
+
 @dataclass
 class BusinessView:
     pag: str
@@ -47,7 +56,13 @@ def _period_summary(table: pd.DataFrame, person_months: pd.DataFrame) -> dict:
     return summarise_period(table, in_period["member_id"].nunique())
 
 
-def build_business_view(pag_df: pd.DataFrame, holidays: pd.DataFrame, run: EmployeeForecastRun, settings: Settings) -> BusinessView:
+def build_business_view(
+    pag_df: pd.DataFrame,
+    holidays: pd.DataFrame,
+    run: EmployeeForecastRun,
+    fiscal_calendar: pd.DataFrame,
+    settings: Settings,
+) -> BusinessView:
     """Assemble the business tables. `pag_df` must be the clean, vacation-flagged rows for the PAG."""
     hours_per_day = settings.hours_per_vacation_day
     exclude = settings.exclude_public_holidays
@@ -60,8 +75,10 @@ def build_business_view(pag_df: pd.DataFrame, holidays: pd.DataFrame, run: Emplo
     history_monthly = monthly_business_table(history_pm, history_months, holidays, exclude)
     history_summary = summarise_period(history_monthly, history_pm["member_id"].nunique())
 
-    forecast_months = pd.DatetimeIndex(sorted(run.future_monthly["month"].unique()))
-    forecast_pm = person_months_from_forecast(run.future_employees, hours_per_day)
+    available = set(run.future_monthly["month"])
+    forecast_months = pd.DatetimeIndex([m for m in fiscal_forecast_months(end, fiscal_calendar) if m in available])
+    future = run.future_employees.loc[run.future_employees["month"].isin(forecast_months)]
+    forecast_pm = person_months_from_forecast(future, hours_per_day)
     forecast_monthly = monthly_business_table(forecast_pm, forecast_months, holidays, exclude)
     forecast_summary = summarise_period(forecast_monthly, forecast_pm["member_id"].nunique())
 

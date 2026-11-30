@@ -19,6 +19,7 @@ from vacation_forecasting.employee_forecasting import (
     run_employee_level_forecast,
     with_model_labels,
 )
+from vacation_forecasting.data_loader import load_fiscal_calendar
 from vacation_forecasting.holiday_analysis import load_holidays
 from vacation_forecasting.insights import model_comparison_statements
 from vacation_forecasting.preprocessing import preprocess_timesheets
@@ -220,7 +221,7 @@ def main(settings: Settings | None = None) -> Path:
     pag_df = load_clean_pag(settings)
     holidays = load_holidays(settings.holidays_csv)
     run = run_employee_level_forecast(pag_df, holidays, settings)
-    business = build_business_view(pag_df, holidays, run, settings)
+    business = build_business_view(pag_df, holidays, run, load_fiscal_calendar(settings.fiscal_calendar_dir), settings)
     markdown = build_markdown(run, business, settings)
     out_dir = settings.output_dir.parent
     out_dir.mkdir(parents=True, exist_ok=True)

@@ -34,7 +34,7 @@ from vacation_forecasting.vacation_analysis import (
     employee_leave_lookup,
 )  # noqa: E402
 
-FORECAST_HORIZON = 12
+FORECAST_HORIZON = 13
 VACATION_TYPE = "Vacation (TRC 105)"
 # Validated in reports/model_validation.md on 6- and 12-month holdouts. Seasonal naive uses only actual history.
 SERIES_DOMAIN = ["Historical", "Forecast"]
@@ -338,16 +338,21 @@ if fs["months"] == 0:
     st.stop()
 
 all_monthly = pd.concat([bv.history_monthly.assign(Type="Actual"), fm.assign(Type="Forecast")], ignore_index=True)
-year_types = all_monthly.groupby(all_monthly["month"].dt.year)["Type"].agg(lambda s: " + ".join(sorted(s.unique())))
-year_options = {"All years": None, **{f"{year} ({types.lower()})": int(year) for year, types in year_types.items()}}
+fy_end = financial_year_end(all_monthly["month"])
+year_types = all_monthly.groupby(fy_end)["Type"].agg(lambda s: " + ".join(sorted(s.unique())))
+year_options = {
+    "All years": None,
+    **{
+        f"{financial_year_label(year)} (Oct {int(year) - 1} - Sep {int(year)}) ({types.lower()})": int(year)
+        for year, types in year_types.items()
+    },
+}
 with filter_fc_year:
     selected_year_label = st.selectbox("Year", list(year_options))
 year_value = year_options[selected_year_label]
-year_mask = (
-    all_monthly["month"].dt.year.eq(year_value) if year_value is not None else pd.Series(True, index=all_monthly.index)
-)
+year_mask = fy_end.eq(year_value) if year_value is not None else pd.Series(True, index=all_monthly.index)
 with filter_fc_month:
-    month_names = [pd.Timestamp(2000, m, 1).strftime("%B") for m in sorted(all_monthly.loc[year_mask, "month"].dt.month.unique())]
+    month_names = all_monthly.loc[year_mask, "month"].sort_values().dt.strftime("%B").drop_duplicates().tolist()
     selected_fc_month = st.selectbox("Month", ["All months", *month_names])
 view = all_monthly.loc[year_mask]
 if selected_fc_month != "All months":
@@ -360,7 +365,7 @@ shown = " ".join(
     part
     for part in [
         selected_fc_month if selected_fc_month != "All months" else "",
-        "" if year_value is None else str(year_value),
+        "" if year_value is None else financial_year_label(year_value),
     ]
     if part
 ) or "all months"

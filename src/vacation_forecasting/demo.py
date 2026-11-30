@@ -11,6 +11,7 @@ import pandas as pd
 
 from vacation_forecasting.business_view import BusinessView, build_business_view
 from vacation_forecasting.config import Settings
+from vacation_forecasting.data_loader import load_fiscal_calendar
 from vacation_forecasting.employee_forecasting import EmployeeForecastRun, feature_weights, run_employee_level_forecast
 from vacation_forecasting.insights import model_comparison_statements
 
@@ -28,7 +29,7 @@ class DemoResult:
 def build_demo(pag_df: pd.DataFrame, holidays: pd.DataFrame, settings: Settings) -> DemoResult:
     """Run the employee-level pipeline, then the business view built from its outputs."""
     run = run_employee_level_forecast(pag_df, holidays, settings)
-    business = build_business_view(pag_df, holidays, run, settings)
+    business = build_business_view(pag_df, holidays, run, load_fiscal_calendar(settings.fiscal_calendar_dir), settings)
     return DemoResult(
         run=run,
         business=business,

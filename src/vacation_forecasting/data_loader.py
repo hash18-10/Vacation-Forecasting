@@ -21,7 +21,8 @@ SOURCE_SHEET_COLUMN = "source_sheet"
 RAW_CACHE_NAME = "raw_timesheets_cache.pkl"
 MAX_HEADER_ROW_SCAN = 20
 # Reference workbook with fiscal month dates; not a timesheet.
-FISCAL_CALENDAR_NAME = "Fiscal_Calendar.xlsb"
+FISCAL_CALENDAR_PREFIX = "fiscal_calendar"
+FISCAL_CALENDAR_GLOB = "Fiscal_Calendar*.xlsb"
 
 
 def header_key(name: object) -> str:
@@ -39,12 +40,29 @@ def discover_timesheet_files(raw_dir: Path, exclude: Path | None = None) -> list
         for path in raw_dir.iterdir()
         if path.suffix.lower() in SUPPORTED_SUFFIXES
         and not path.name.startswith("~$")
-        and path.name != FISCAL_CALENDAR_NAME
+        and not path.name.lower().startswith(FISCAL_CALENDAR_PREFIX)
         and path.resolve() != excluded
     )
     if not files:
         raise FileNotFoundError(f"No timesheet files (.xlsb/.csv) found in {raw_dir}")
     return files
+
+
+def find_fiscal_calendar(raw_dir: Path) -> Path:
+    """The single fiscal calendar workbook in the raw directory."""
+    matches = sorted(raw_dir.glob(FISCAL_CALENDAR_GLOB))
+    if len(matches) != 1:
+        raise FileNotFoundError(f"Expected one {FISCAL_CALENDAR_GLOB} in {raw_dir}, found {len(matches)}")
+    return matches[0]
+
+
+def load_fiscal_calendar(raw_dir: Path) -> pd.DataFrame:
+    """One row per calendar month (first day) with its fiscal year, read from the fiscal calendar workbook."""
+    table = pd.read_excel(find_fiscal_calendar(raw_dir), engine=_xlsb_engine(), sheet_name=0)
+    labels = table["Fiscal Month"].astype(str)
+    months = pd.to_datetime(labels.str[:3] + " 20" + labels.str[-2:], format="%b %Y")
+    calendar = pd.DataFrame({"month": months, "fiscal_year": table["Fiscal Year"].astype(int)})
+    return calendar.drop_duplicates("month").sort_values("month").reset_index(drop=True)
 
 
 def resolve_columns(columns: Iterable[object], source_label: str) -> dict[str, str]:

@@ -95,6 +95,7 @@ class Settings:
     models_dir: Path = field(default_factory=lambda: PROJECT_ROOT / "models")
     output_dir: Path = field(default_factory=lambda: PROJECT_ROOT / "reports" / "output")
     holidays_csv: Path = field(default_factory=lambda: PROJECT_ROOT / "data" / "raw" / "holidays.csv")
+    fiscal_calendar_dir: Path = field(default_factory=lambda: PROJECT_ROOT / "data" / "raw")
     vacation_trc_codes: frozenset[str] = VACATION_TRC_CODES
     # Sheet to read from every workbook unless overridden per file stem, e.g. {"FY2024": "Timesheet"}.
     sheet_name: str | int = 0

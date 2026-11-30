@@ -27,6 +27,11 @@ from vacation_forecasting.employee_leave_forecast import (  # noqa: E402
 )
 from vacation_forecasting.employee_forecasting import MODEL_LABELS, with_model_labels  # noqa: E402
 from vacation_forecasting.holiday_analysis import load_holidays  # noqa: E402
+from vacation_forecasting.other_leave_buffer import (  # noqa: E402
+    fiscal_pct,
+    other_leave_days_by_month,
+    other_leave_share_forecast,
+)
 from vacation_forecasting.normalization import financial_year_end, financial_year_label  # noqa: E402
 from vacation_forecasting.preprocessing import preprocess_timesheets  # noqa: E402
 from vacation_forecasting.vacation_analysis import (
@@ -433,6 +438,44 @@ for line in bv.history_lines:
     st.markdown(f"- {line}")
 with st.expander("Complete historical months"):
     st.dataframe(_monthly_view(bv.history_monthly), hide_index=True)
+
+st.subheader("Fiscal Year Leave Summary")
+hist = bv.history_monthly
+fc = bv.forecast_monthly
+hist_months = pd.DatetimeIndex(hist["month"])
+hist_available = pd.Series(hist["available_person_days"].to_numpy(), index=hist_months)
+hist_other_days = other_leave_days_by_month(
+    all_rows.loc[all_rows["member_id"].isin(member_ids)], hist_months, settings_default.hours_per_vacation_day
+)
+hist_other_share = (hist_other_days / hist_available.where(hist_available > 0) * 100).fillna(0.0)
+fc_months = pd.DatetimeIndex(fc["month"])
+fc_available = pd.Series(fc["available_person_days"].to_numpy(), index=fc_months)
+fc_other_days = other_leave_share_forecast(hist_other_share, fc_months) / 100 * fc_available
+hist_fy = financial_year_end(hist["month"])
+fc_fy = financial_year_end(fc["month"])
+fy_table = pd.concat(
+    [
+        pd.DataFrame(
+            {
+                "Vacation %": fiscal_pct(hist["vacation_days"], hist["available_person_days"], hist_fy),
+                "Other leave %": fiscal_pct(hist_other_days, hist_available, hist_fy),
+            }
+        ).assign(Type="Actual"),
+        pd.DataFrame(
+            {
+                "Vacation %": fiscal_pct(fc["vacation_days"], fc["available_person_days"], fc_fy),
+                "Other leave %": fiscal_pct(fc_other_days, fc_available, fc_fy),
+            }
+        ).assign(Type="Forecast"),
+    ]
+)
+fy_table["Vacation + other leave %"] = fy_table["Vacation %"] + fy_table["Other leave %"]
+fy_table.index = [f"{financial_year_label(y)} (Oct {int(y) - 1} - Sep {int(y)})" for y in fy_table.index]
+st.dataframe(fy_table.rename_axis("Fiscal year").reset_index().round(1), hide_index=True)
+st.caption(
+    "Other leave = leave outside vacation, contingency, sick, restricted/mandatory and statutory holidays, as a % of "
+    "available person-days (same basis as Vacation %). FY2027 other leave is a SARIMA forecast from the monthly history."
+)
 
 st.subheader("Forecast Insights")
 for line in bv.forecast_lines:

@@ -31,7 +31,7 @@ from vacation_forecasting.forecasting import baseline_one_step_backtest, xgboost
 from vacation_forecasting.features import build_member_month_panel
 from vacation_forecasting.holiday_analysis import holiday_counts_by_month
 from vacation_forecasting.other_leave_buffer import other_leave_buffer
-from vacation_forecasting.sarima import sarima_future, sarima_pag_forecast
+from vacation_forecasting.sarima import headcount_scale, sarima_future, sarima_headcount_forecast, sarima_pag_forecast
 
 logger = logging.getLogger(__name__)
 
@@ -358,7 +358,14 @@ def run_employee_level_forecast(rows: pd.DataFrame, holidays: pd.DataFrame, sett
         future_employees = xgboost_future
     elif settings.production_model == SARIMA:
         future_months_all = pd.DatetimeIndex(sorted(future_frame.loc[future_frame["is_future"], "month"].unique()))
-        pag_future = pd.Series(sarima_pag_forecast(series, len(future_months_all)), index=future_months_all)
+        employees_hist = window_rows.groupby("month")["member_id"].nunique().reindex(months_all, fill_value=0)
+        future_headcount = (
+            future_frame.loc[future_frame["is_future"]].groupby("month")["member_id"].nunique().reindex(future_months_all)
+        )
+        pag_future = pd.Series(
+            sarima_headcount_forecast(series, employees_hist, future_headcount, headcount_scale(series, employees_hist)),
+            index=future_months_all,
+        )
         future_employees = sarima_future(future_frame, pag_future)
     else:
         raise ValueError(f"Unknown production model: {settings.production_model}")

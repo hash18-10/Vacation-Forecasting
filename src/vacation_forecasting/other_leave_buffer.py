@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 
 from vacation_forecasting.sarima import sarima_pag_forecast
@@ -37,3 +38,27 @@ def other_leave_buffer(rows: pd.DataFrame, months: pd.DatetimeIndex, future_mont
             "buffer_hours": total_forecast * pct_forecast / 100,
         }
     )
+
+
+def other_leave_days_by_month(rows: pd.DataFrame, months: pd.DatetimeIndex, hours_per_day: float) -> pd.Series:
+    """Other-leave days per month (hours / hours_per_day), 0 where there is none."""
+    hours = rows.loc[rows["trc_code"].isin(OTHER_LEAVE_CODES)].groupby("month")["hours"].sum()
+    return (hours / hours_per_day).reindex(pd.DatetimeIndex(months), fill_value=0.0)
+
+
+def other_leave_share_forecast(history_share: pd.Series, months: pd.DatetimeIndex) -> pd.Series:
+    """SARIMA forecast of a monthly percent series for `months`, which must come after the history."""
+    months = pd.DatetimeIndex(months)
+    first = history_share.index.max() + pd.DateOffset(months=1)
+    horizon = pd.date_range(first, months.max(), freq="MS")
+    forecast = pd.Series(sarima_pag_forecast(history_share, len(horizon)), index=horizon)
+    return forecast.reindex(months)
+
+
+def fiscal_pct(numerator, denominator, fiscal_year) -> pd.Series:
+    """Percent per fiscal year from summed numerator and denominator, not an average of monthly percents."""
+    frame = pd.DataFrame(
+        {"num": np.asarray(numerator, dtype=float), "den": np.asarray(denominator, dtype=float), "fy": np.asarray(fiscal_year)}
+    )
+    sums = frame.groupby("fy")[["num", "den"]].sum()
+    return sums["num"] / sums["den"].where(sums["den"] > 0) * 100

@@ -14,32 +14,55 @@ from statsmodels.tsa.statespace.sarimax import SARIMAX
 
 from vacation_forecasting.employee_features import KEY, add_employee_features
 
-SEASONAL_PERIOD = 12
-_ORDER_GRID = ((0, 0), (0, 1), (1, 0), (1, 1))
-_SEASONAL_GRID = (0, 1)
+SARIMA_MODEL = "sarima"
+_SPECS = {
+    "arima": {"order": (1, 0, 1), "seasonal_order": (0, 0, 0, 0), "trend": "c"},
+    "sarima": {"order": (0, 0, 0), "seasonal_order": (0, 1, 1, 12), "trend": "n"},
+}
+_MIN_MONTHS = {"arima": 12, "sarima": 24}
 
 
 def sarima_pag_forecast(train: pd.Series, steps: int) -> np.ndarray:
-    """Fit the lowest-AIC non-seasonally-differenced SARIMA on `train` and forecast `steps` months, floored at 0."""
-    best = None
+    """Fit the configured SARIMA spec on `train` and forecast `steps` months, floored at 0. Falls back to ARIMA on short series."""
+    name = SARIMA_MODEL if len(train) >= _MIN_MONTHS[SARIMA_MODEL] else "arima"
+    spec = _SPECS[name]
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        for p, q in _ORDER_GRID:
-            for big_p in _SEASONAL_GRID:
-                try:
-                    fit = SARIMAX(
-                        train.to_numpy(dtype=float),
-                        order=(p, 0, q),
-                        seasonal_order=(big_p, 0, 0, SEASONAL_PERIOD),
-                        trend="c",
-                    ).fit(disp=False)
-                except (ValueError, np.linalg.LinAlgError):
-                    continue
-                if best is None or fit.aic < best.aic:
-                    best = fit
-    if best is None:
-        raise ValueError("SARIMA could not be fitted to the PAG series")
-    return np.clip(np.asarray(best.forecast(steps=steps), dtype=float), 0.0, None)
+        fit = SARIMAX(
+            train.to_numpy(dtype=float),
+            order=spec["order"],
+            seasonal_order=spec["seasonal_order"],
+            trend=spec["trend"],
+        ).fit(disp=False)
+    return np.clip(np.asarray(fit.forecast(steps=steps), dtype=float), 0.0, None)
+
+
+def sarima_headcount_forecast(
+    vacation_hours: pd.Series, employees: pd.Series, future_headcount: pd.Series, scale: float = 1.0
+) -> np.ndarray:
+    """SARIMA on vacation hours per employee, multiplied by the future headcount and `scale`."""
+    counts = employees.reindex(vacation_hours.index).to_numpy(dtype=float)
+    rate = np.where(counts > 0, vacation_hours.to_numpy(dtype=float) / np.where(counts > 0, counts, 1.0), 0.0)
+    per_employee = sarima_pag_forecast(pd.Series(rate, index=vacation_hours.index), len(future_headcount))
+    return per_employee * future_headcount.to_numpy(dtype=float) * scale
+
+
+def headcount_scale(vacation_hours: pd.Series, employees: pd.Series, horizon: int = 12, origins: int = 12) -> float:
+    """Actual / forecast ratio over rolling holdouts, correcting the bias of headcount-scaled forecasts."""
+    n = len(vacation_hours)
+    actual_total = 0.0
+    forecast_total = 0.0
+    for start in range(max(n - horizon - origins + 1, 1), n - horizon + 1):
+        train = vacation_hours.iloc[:start]
+        train_counts = employees.iloc[:start]
+        test = vacation_hours.iloc[start : start + horizon]
+        held = pd.Series(float(train_counts.iloc[-1]), index=test.index)
+        forecast = sarima_headcount_forecast(train, train_counts, held)
+        actual_total += float(test.sum())
+        forecast_total += float(forecast.sum())
+    if forecast_total <= 0.0:
+        return 1.0
+    return actual_total / forecast_total
 
 
 def sarima_future(future_frame: pd.DataFrame, pag_forecast: pd.Series) -> pd.DataFrame:

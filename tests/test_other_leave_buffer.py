@@ -35,3 +35,15 @@ def test_buffer_is_total_forecast_times_pct_forecast(rows, monkeypatch):
 
     assert out["buffer_hours"].tolist() == pytest.approx([10.0, 24.0])
     assert out["month"].tolist() == list(future)
+
+
+def test_other_leave_days_ignores_contingency_and_work_codes(rows):
+    months = pd.DatetimeIndex(["2025-01-01", "2025-02-01"])
+    days = olb.other_leave_days_by_month(rows, months, hours_per_day=9.0)
+    assert days.tolist() == pytest.approx([10.0, 0.0])
+
+
+def test_fiscal_pct_sums_before_dividing():
+    pct = olb.fiscal_pct([10.0, 0.0, 5.0], [100.0, 100.0, 50.0], [2025, 2025, 2026])
+    assert pct.loc[2025] == pytest.approx(5.0)
+    assert pct.loc[2026] == pytest.approx(10.0)
